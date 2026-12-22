@@ -13,66 +13,54 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+
 package com.android.settings.biometrics.iris;
 
-import android.app.Activity;
-import android.content.Context;
-import android.content.Intent;
-import android.content.res.TypedArray;
-import android.graphics.Bitmap;
-import android.graphics.Canvas;
-import android.graphics.Color;
-import android.graphics.Insets;
-import android.graphics.Outline;
-import android.graphics.Paint;
+import android.app.settings.SettingsEnums;
 import android.hardware.iris.IrisManager;
 import android.os.Bundle;
 import android.os.CancellationSignal;
-import android.os.UserHandle;
 import android.util.Log;
-import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
 import android.view.View;
-import android.view.ViewGroup;
-import android.view.ViewOutlineProvider;
-import android.view.Window;
-import android.view.WindowInsets;
 import android.view.WindowManager;
-import android.widget.Button;
-import android.widget.FrameLayout;
-import android.widget.ImageView;
-import android.widget.LinearLayout;
-import android.widget.ProgressBar;
-import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
+
+import androidx.annotation.Nullable;
 
 import com.android.settings.R;
 import com.android.settings.Utils;
+import com.android.settings.biometrics.BiometricEnrollBase;
 import com.android.settings.biometrics.BiometricUtils;
 import com.android.settings.password.ChooseLockSettingsHelper;
 
-/** Walks the user through capturing an iris and reports the result of the enrollment. */
-public class IrisEnrollActivity extends Activity {
+import com.google.android.setupcompat.template.FooterBarMixin;
+import com.google.android.setupcompat.template.FooterButton;
+import com.google.android.setupdesign.template.IconMixin;
+
+/**
+ * Adds the irises of a user. The infrared light of the scanner only stays on for a few seconds, so
+ * the user first reads how to hold the phone and then starts the scan.
+ */
+public class IrisEnrollActivity extends BiometricEnrollBase {
 
     private static final String TAG = "IrisEnrollActivity";
 
-    private IrisManager mIrisManager;
-    private CancellationSignal mCancel;
-    private int mUserId;
-    // Whether a capture is running; nothing runs after an error or the completion.
+    @Nullable private IrisManager mIrisManager;
+    @Nullable private CancellationSignal mCancel;
+    // Whether a scan is running; there are no events after its error or completion.
     private boolean mRunning;
     private boolean mHasPreview;
+    private boolean mDone;
 
-    private TextView mStatus;
+    private View mIntroduction;
+    private View mScan;
+    private IrisScanView mScanView;
     private TextView mPercent;
-    private ProgressBar mProgress;
-    private Button mButton;
-    private Button mRetry;
-    private ImageView mPreview;
-    private EyeGuide mGuide;
-    private Bitmap mPreviewBitmap;
-    private int[] mPreviewPixels;
+    private TextView mGuidance;
 
-    /** The events of one capture; those of an abandoned one are ignored. */
+    /** The events of one scan; those of an abandoned one are ignored. */
     private final class Callback extends IrisManager.EnrollmentCallback {
         private final CancellationSignal mOwner;
 
@@ -94,25 +82,21 @@ public class IrisEnrollActivity extends Activity {
         @Override
         public void onEnrollmentPreview(byte[] image, int width, int height) {
             if (!isCurrent()) return;
-            showPreview(image, width, height);
+            mScanView.setImage(image, width, height);
             if (!mHasPreview) {
                 mHasPreview = true;
-                mStatus.setText(R.string.security_settings_iris_enroll_fit_eyes);
+                setGuidance(getText(R.string.security_settings_iris_enroll_fit_eyes));
             }
         }
 
         @Override
         public void onEnrollmentHelp(int helpMsgId) {
             if (!isCurrent()) return;
-            if (helpMsgId == IrisManager.IRIS_ACQUIRED_GOOD) {
-                mStatus.setText(R.string.security_settings_iris_enroll_keep_looking);
-                mGuide.setAccepted(true);
-                return;
-            }
-            final CharSequence help = helpString(helpMsgId);
+            final CharSequence help = helpMsgId == IrisManager.IRIS_ACQUIRED_GOOD
+                    ? getText(R.string.security_settings_iris_enroll_keep_looking)
+                    : helpString(helpMsgId);
             if (help != null) {
-                mStatus.setText(help);
-                mGuide.setAccepted(false);
+                setGuidance(help);
             }
         }
 
@@ -120,13 +104,9 @@ public class IrisEnrollActivity extends Activity {
         public void onEnrollmentProgress(int remaining) {
             if (!isCurrent()) return;
             showProgress(100 - remaining);
-            mGuide.setAccepted(true);
             if (remaining == 0) {
                 mRunning = false;
-                mStatus.setText(R.string.security_settings_iris_enroll_done);
-                mButton.setText(R.string.security_settings_iris_done);
-            } else {
-                mStatus.setText(R.string.security_settings_iris_enroll_keep_looking);
+                showDone();
             }
         }
     }
@@ -134,59 +114,122 @@ public class IrisEnrollActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        // The layout has its own title.
-        requestWindowFeature(Window.FEATURE_NO_TITLE);
-        mIrisManager = Utils.getIrisManagerOrNull(this);
-        mUserId = getIntent().getIntExtra(Intent.EXTRA_USER_ID, UserHandle.myUserId());
-        setTitle(R.string.security_settings_iris_add);
-        // The preview shows the user's eyes: keep it out of screenshots and the recents list.
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE
-                | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        setContentView(buildContent());
+        // The scan shows the user's eyes: keep it out of screenshots and the recent apps.
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        setContentView(R.layout.iris_enroll);
+        mIntroduction = findViewById(R.id.iris_introduction);
+        mScan = findViewById(R.id.iris_scan);
+        mScanView = findViewById(R.id.iris_scan_view);
+        mPercent = findViewById(R.id.iris_percent);
+        mGuidance = findViewById(R.id.iris_guidance);
 
+        mFooterBarMixin = getLayout().getMixin(FooterBarMixin.class);
+        mFooterBarMixin.setSecondaryButton(new FooterButton.Builder(this)
+                .setText(R.string.cancel)
+                .setListener(v -> finishWith(RESULT_CANCELED))
+                .setButtonType(FooterButton.ButtonType.CANCEL)
+                .setTheme(com.google.android.setupdesign.R.style.SudGlifButton_Secondary)
+                .build());
+        mFooterBarMixin.setPrimaryButton(new FooterButton.Builder(this)
+                .setText(R.string.security_settings_iris_start)
+                .setListener(this::onNextButtonClick)
+                .setButtonType(FooterButton.ButtonType.NEXT)
+                .setTheme(com.google.android.setupdesign.R.style.SudGlifButton_Primary)
+                .build());
+
+        mIrisManager = Utils.getIrisManagerOrNull(this);
         if (mIrisManager == null) {
-            mStatus.setText(R.string.security_settings_iris_unsupported);
-            mButton.setText(R.string.security_settings_iris_close);
+            finishWith(RESULT_CANCELED);
             return;
         }
-        startEnrollment();
+        setHeaderText(R.string.security_settings_iris_enroll_title);
+        setDescriptionText(R.string.security_settings_iris_enroll_introduction);
+    }
+
+    /** Start, Try again and Done. */
+    @Override
+    protected void onNextButtonClick(View view) {
+        if (mDone) {
+            finishWith(RESULT_FINISHED);
+        } else if (!mRunning) {
+            startEnrollment();
+        }
     }
 
     private void startEnrollment() {
-        mHasPreview = false;
-        mRetry.setVisibility(View.GONE);
-        mButton.setText(android.R.string.cancel);
-        mPreview.setImageDrawable(null);
-        mGuide.setAccepted(false);
-        showProgress(0);
-        mStatus.setText(R.string.security_settings_iris_enroll_starting);
-
         final byte[] token = requestAuthToken();
         if (token == null) {
-            showFailure(getText(R.string.security_settings_iris_error_generic));
+            // The confirmation of the screen lock is only good for a while.
+            Toast.makeText(this, R.string.security_settings_iris_confirm_again,
+                    Toast.LENGTH_LONG).show();
+            finishWith(RESULT_TIMEOUT);
             return;
         }
-        mCancel = new CancellationSignal();
+
+        // The user has to look towards the top of the phone, where the scanner is: leave out what
+        // is between it and the picture. The icon keeps its space, which has the back button in it.
+        getLayout().getMixin(IconMixin.class).setVisibility(View.INVISIBLE);
+        setHeaderText(R.string.security_settings_iris_enroll_scanning_title);
+        getLayout().getDescriptionTextView().setVisibility(View.GONE);
+        final View content = findViewById(R.id.iris_content);
+        content.setPadding(content.getPaddingLeft(), 0, content.getPaddingRight(),
+                content.getPaddingBottom());
+        mIntroduction.setVisibility(View.GONE);
+        mScan.setVisibility(View.VISIBLE);
+        mScanView.reset();
+        showProgress(0);
+        setGuidance(getText(R.string.security_settings_iris_enroll_starting));
+        getNextButton().setVisibility(View.INVISIBLE);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+
+        mHasPreview = false;
         mRunning = true;
+        mCancel = new CancellationSignal();
         mIrisManager.enroll(mUserId, token, mCancel, new Callback(mCancel));
     }
 
     private void showFailure(CharSequence message) {
-        mStatus.setText(message);
-        mGuide.setAccepted(false);
-        mRetry.setVisibility(View.VISIBLE);
-        mButton.setText(R.string.security_settings_iris_close);
+        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        setHeaderText(R.string.security_settings_iris_enroll_failed_title);
+        setGuidance(message);
+        getNextButton().setText(this, R.string.security_settings_iris_try_again);
+        getNextButton().setVisibility(View.VISIBLE);
+    }
+
+    private void showDone() {
+        mDone = true;
+        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        setHeaderText(R.string.security_settings_iris_enroll_done_title);
+        setGuidance(getText(R.string.security_settings_iris_enroll_done));
+        mScanView.setDone();
+        mScanView.performHapticFeedback(HapticFeedbackConstants.CONFIRM);
+        mFooterBarMixin.getSecondaryButton().setVisibility(View.GONE);
+        getNextButton().setText(this, R.string.security_settings_iris_done);
+        getNextButton().setVisibility(View.VISIBLE);
     }
 
     private void showProgress(int percent) {
-        mProgress.setProgress(percent);
+        mScanView.setProgress(percent);
         mPercent.setText(getString(R.string.security_settings_iris_enroll_percent, percent));
+    }
+
+    private void setGuidance(CharSequence text) {
+        // Do not let accessibility services read the same text again.
+        if (!text.toString().contentEquals(mGuidance.getText())) {
+            mGuidance.setText(text);
+        }
+    }
+
+    private void finishWith(int result) {
+        setResult(result);
+        finish();
     }
 
     /**
      * The hardware auth token for a new challenge of the iris HAL, from the screen lock that
      * the iris page has confirmed.
      */
+    @Nullable
     private byte[] requestAuthToken() {
         final long handle = getIntent().getLongExtra(
                 ChooseLockSettingsHelper.EXTRA_KEY_GK_PW_HANDLE, 0L);
@@ -203,7 +246,7 @@ public class IrisEnrollActivity extends Activity {
         }
     }
 
-    private void stopCapture() {
+    private void stopScan() {
         if (mRunning) {
             mRunning = false;
             mCancel.cancel();
@@ -212,13 +255,13 @@ public class IrisEnrollActivity extends Activity {
 
     @Override
     protected void onPause() {
-        super.onPause();
-        // Leaving the screen, also by turning it off, ends the capture: the camera and the
-        // infrared light must not stay on without it.
-        if (mRunning && !isChangingConfigurations()) {
-            stopCapture();
-            finish();
+        // The camera and the infrared light must not stay on without this screen. The base class
+        // closes it once it is stopped.
+        if (mRunning) {
+            stopScan();
+            showFailure(getText(R.string.security_settings_iris_error_canceled));
         }
+        super.onPause();
     }
 
     @Override
@@ -226,146 +269,27 @@ public class IrisEnrollActivity extends Activity {
         super.onWindowFocusChanged(hasFocus);
         // The recent apps and the notification shade cover the screen without pausing it.
         if (!hasFocus && mRunning) {
-            stopCapture();
+            stopScan();
             showFailure(getText(R.string.security_settings_iris_error_canceled));
         }
     }
 
     @Override
     protected void onDestroy() {
-        stopCapture();
+        stopScan();
         if (mIrisManager != null && isFinishing()) {
             mIrisManager.revokeChallenge(mUserId);
         }
         super.onDestroy();
     }
 
-    private View buildContent() {
-        final float dp = getResources().getDisplayMetrics().density;
-        final int pad = (int) (24 * dp);
-
-        final LinearLayout column = new LinearLayout(this);
-        column.setOrientation(LinearLayout.VERTICAL);
-
-        final TextView title = text(android.R.style.TextAppearance_DeviceDefault_Large);
-        title.setText(R.string.security_settings_iris_enroll_title);
-        title.setPadding(pad, pad, pad, pad / 2);
-        column.addView(title, matchWidth(0));
-
-        // The eyes should look towards the top of the phone, where the iris camera is: the
-        // picture goes there, as wide as the screen.
-        final EyeFrame frame = new EyeFrame(this);
-        frame.setBackgroundColor(Color.BLACK);
-        frame.setOutlineProvider(new ViewOutlineProvider() {
-            @Override
-            public void getOutline(View view, Outline outline) {
-                outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), 16 * dp);
-            }
-        });
-        frame.setClipToOutline(true);
-        mPreview = new ImageView(this);
-        mPreview.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        frame.addView(mPreview);
-        mGuide = new EyeGuide(this);
-        frame.addView(mGuide);
-        final LinearLayout.LayoutParams frameParams = matchWidth(pad / 3);
-        frameParams.leftMargin = frameParams.rightMargin = pad / 3;
-        column.addView(frame, frameParams);
-
-        mStatus = text(android.R.style.TextAppearance_DeviceDefault_Large);
-        mStatus.setGravity(Gravity.CENTER);
-        mStatus.setMinLines(2);
-        mStatus.setTextSize(18);
-        mStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        mStatus.setPadding(pad, 0, pad, 0);
-        column.addView(mStatus, matchWidth(pad));
-
-        mProgress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
-        mProgress.setMax(100);
-        mProgress.setPadding(pad, 0, pad, 0);
-        column.addView(mProgress, matchWidth(pad / 2));
-
-        mPercent = text(android.R.style.TextAppearance_DeviceDefault_Small);
-        mPercent.setGravity(Gravity.CENTER);
-        column.addView(mPercent, matchWidth(pad / 4));
-
-        final TextView instructions = text(android.R.style.TextAppearance_DeviceDefault_Medium);
-        instructions.setText(R.string.security_settings_iris_enroll_instructions);
-        instructions.setPadding(pad, 0, pad, 0);
-        column.addView(instructions, matchWidth(pad));
-
-        final ScrollView scroll = new ScrollView(this);
-        scroll.addView(column);
-
-        final LinearLayout buttons = new LinearLayout(this);
-        buttons.setGravity(Gravity.CENTER);
-        buttons.setPadding(pad, pad / 2, pad, pad / 2);
-        mButton = new Button(this);
-        mButton.setText(android.R.string.cancel);
-        mButton.setOnClickListener(v -> finish());
-        buttons.addView(mButton);
-        mRetry = new Button(this);
-        mRetry.setText(R.string.security_settings_iris_try_again);
-        mRetry.setOnClickListener(v -> startEnrollment());
-        mRetry.setVisibility(View.GONE);
-        final LinearLayout.LayoutParams retryParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        retryParams.setMarginStart(pad);
-        buttons.addView(mRetry, retryParams);
-
-        final LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setOnApplyWindowInsetsListener((view, windowInsets) -> {
-            final Insets insets = windowInsets.getInsets(
-                    WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
-            view.setPadding(insets.left, insets.top, insets.right, insets.bottom);
-            return WindowInsets.CONSUMED;
-        });
-        root.addView(scroll, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-        root.addView(buttons, matchWidth(0));
-        return root;
-    }
-
-    private TextView text(int appearance) {
-        final TextView view = new TextView(this);
-        view.setTextAppearance(appearance);
-        return view;
-    }
-
-    private static LinearLayout.LayoutParams matchWidth(int topMargin) {
-        final LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        params.topMargin = topMargin;
-        return params;
-    }
-
-    /** Draws the sensor's view; the infrared image is dim, so it is brightened for display. */
-    private void showPreview(byte[] image, int width, int height) {
-        if (width <= 0 || height <= 0 || image.length < width * height) {
-            return;
-        }
-        if (mPreviewBitmap == null || mPreviewBitmap.getWidth() != width
-                || mPreviewBitmap.getHeight() != height) {
-            mPreviewBitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
-            mPreviewPixels = new int[width * height];
-        }
-        int max = 1;
-        for (int i = 0; i < width * height; i++) {
-            max = Math.max(max, image[i] & 0xff);
-        }
-        // At most four times brighter, so that a dark frame does not turn into noise.
-        final int scale = Math.min(4 * 256, 255 * 256 / max);
-        for (int i = 0; i < width * height; i++) {
-            final int v = Math.min(255, ((image[i] & 0xff) * scale) >> 8);
-            mPreviewPixels[i] = Color.rgb(v, v, v);
-        }
-        mPreviewBitmap.setPixels(mPreviewPixels, 0, width, 0, 0, width, height);
-        mPreview.setImageBitmap(mPreviewBitmap);
-        mPreview.invalidate();
+    @Override
+    public int getMetricsCategory() {
+        return SettingsEnums.PAGE_UNKNOWN;
     }
 
     /** The guidance for a code of the trustlet, or null when there is nothing to say. */
+    @Nullable
     private CharSequence helpString(int info) {
         switch (info) {
             case IrisManager.IRIS_ACQUIRED_NOT_DETECTED:
@@ -401,59 +325,6 @@ public class IrisEnrollActivity extends Activity {
                 return getText(R.string.security_settings_iris_error_canceled);
             default:
                 return getText(R.string.security_settings_iris_error_generic);
-        }
-    }
-
-    /** A 16:9 window, the shape of the sensor's band around the eyes. */
-    private static final class EyeFrame extends FrameLayout {
-        EyeFrame(Context context) {
-            super(context);
-        }
-
-        @Override
-        protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
-            final int width = MeasureSpec.getSize(widthMeasureSpec);
-            super.onMeasure(
-                    MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
-                    MeasureSpec.makeMeasureSpec(width * 9 / 16, MeasureSpec.EXACTLY));
-        }
-    }
-
-    /**
-     * The two circles to put the eyes in. The distance between the eyes in the picture tells how
-     * far away the phone is: they are as far apart as in the middle of the range the scanner takes.
-     */
-    private static final class EyeGuide extends View {
-        // Fractions of the width of the picture.
-        private static final float EYE_SPACING = 0.36f;
-        private static final float RADIUS = 0.12f;
-
-        private final Paint mPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final int mAcceptedColor;
-
-        EyeGuide(Context context) {
-            super(context);
-            mPaint.setStyle(Paint.Style.STROKE);
-            mPaint.setStrokeWidth(3 * getResources().getDisplayMetrics().density);
-            final TypedArray a = context.obtainStyledAttributes(
-                    new int[] {android.R.attr.colorAccent});
-            mAcceptedColor = a.getColor(0, Color.GREEN);
-            a.recycle();
-            setAccepted(false);
-        }
-
-        void setAccepted(boolean accepted) {
-            mPaint.setColor(accepted ? mAcceptedColor : Color.argb(200, 255, 255, 255));
-            invalidate();
-        }
-
-        @Override
-        protected void onDraw(Canvas canvas) {
-            final float offset = getWidth() * EYE_SPACING / 2;
-            final float radius = getWidth() * RADIUS;
-            final float y = getHeight() / 2f;
-            canvas.drawCircle(getWidth() / 2f - offset, y, radius, mPaint);
-            canvas.drawCircle(getWidth() / 2f + offset, y, radius, mPaint);
         }
     }
 }

@@ -16,4 +16,38 @@
 -->
 <PreferenceScreen
     xmlns:android="http://schemas.android.com/apk/res/android"
-    android:title="@string/security_settings_iris_preference_title" />
+    xmlns:settings="http://schemas.android.com/apk/res-auto"
+    android:title="@string/security_settings_iris_preference_title">
+
+    <com.android.settingslib.widget.TopIntroPreference
+        android:key="iris_intro"
+        android:title="@string/security_settings_iris_description"
+        settings:searchable="false" />
+
+    <PreferenceCategory
+        android:key="iris_category"
+        android:title="@string/security_settings_iris_category"
+        settings:isPreferenceVisible="false">
+
+        <Preference
+            android:key="iris_add"
+            android:icon="@drawable/ic_add_24dp"
+            android:title="@string/security_settings_iris_add" />
+
+        <Preference
+            android:key="iris_remove"
+            android:icon="@drawable/ic_delete"
+            android:title="@string/security_settings_iris_remove_data"
+            android:summary="@string/security_settings_iris_remove_data_summary" />
+
+        <com.android.settingslib.RestrictedSwitchPreference
+            android:key="iris_keyguard"
+            android:title="@string/security_settings_iris_keyguard"
+            android:summary="@string/security_settings_iris_keyguard_summary" />
+    </PreferenceCategory>
+
+    <com.android.settingslib.widget.FooterPreference
+        android:key="iris_footer"
+        android:title="@string/security_settings_iris_footer"
+        settings:searchable="false" />
+</PreferenceScreen>
