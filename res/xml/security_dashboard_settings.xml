@@ -56,6 +56,12 @@
             settings:keywords="@string/keywords_face_settings" />
 
         <com.android.settingslib.RestrictedPreference
+            android:key="iris_settings"
+            android:title="@string/security_settings_iris_preference_title"
+            android:summary="@string/summary_placeholder"
+            settings:keywords="@string/keywords_iris_settings" />
+
+        <com.android.settingslib.RestrictedPreference
             android:key="biometric_settings"
             android:title="@string/security_settings_biometric_preference_title"
             android:summary="@string/summary_placeholder"

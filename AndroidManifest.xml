@@ -803,6 +803,25 @@
                        android:value="@string/menu_key_connected_devices"/>
         </activity-alias>
 
+        <activity android:name="Settings$IrisSettingsActivity"
+            android:label="@string/security_settings_iris_preference_title"
+            android:exported="false"
+            android:enableOnBackInvokedCallback="false"
+            android:theme="@style/Theme.Settings.NoActionBar"
+            android:taskAffinity="com.android.settings.root">
+            <meta-data android:name="com.android.settings.FRAGMENT_CLASS"
+                android:value="com.android.settings.biometrics.iris.IrisSettings" />
+            <meta-data android:name="com.android.settings.HIGHLIGHT_MENU_KEY"
+                       android:value="@string/menu_key_security"/>
+        </activity>
+
+        <activity android:name=".biometrics.iris.IrisEnrollActivity"
+            android:label="@string/security_settings_iris_add"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:screenOrientation="portrait"
+            android:theme="@android:style/Theme.DeviceDefault.DayNight" />
+
         <activity android:name="Settings$FaceSettingsActivity"
             android:label="@string/security_settings_face_preference_title"
             android:exported="true"

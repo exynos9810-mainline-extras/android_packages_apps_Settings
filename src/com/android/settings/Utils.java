@@ -67,6 +67,7 @@ import android.hardware.devicestate.DeviceStateManager;
 import android.hardware.face.Face;
 import android.hardware.face.FaceManager;
 import android.hardware.face.FaceSensorPropertiesInternal;
+import android.hardware.iris.IrisManager;
 import android.hardware.fingerprint.Fingerprint;
 import android.hardware.fingerprint.FingerprintManager;
 import android.net.ConnectivityManager;
@@ -966,6 +967,21 @@ public final class Utils extends com.android.settingslib.Utils {
         } else {
             return null;
         }
+    }
+
+    /** Returns the IrisManager, or null when the device declares no iris feature. */
+    public static IrisManager getIrisManagerOrNull(Context context) {
+        if (context.getPackageManager().hasSystemFeature(PackageManager.FEATURE_IRIS)) {
+            return (IrisManager) context.getSystemService(Context.IRIS_SERVICE);
+        } else {
+            return null;
+        }
+    }
+
+    /** Returns true if the device has an iris sensor known to the framework. */
+    public static boolean hasIrisHardware(Context context) {
+        final IrisManager irisManager = getIrisManagerOrNull(context);
+        return irisManager != null && irisManager.isHardwareDetected();
     }
 
     public static boolean hasFaceHardware(Context context) {

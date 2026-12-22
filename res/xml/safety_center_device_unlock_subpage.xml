@@ -69,6 +69,14 @@
         settings:safetySource="AndroidFaceUnlock"
         settings:profile="work_profile" />
 
+    <com.android.settingslib.RestrictedPreference
+        android:key="iris_settings"
+        android:order="75"
+        android:title="@string/security_settings_iris_preference_title"
+        android:summary="@string/summary_placeholder"
+        settings:controller="com.android.settings.biometrics.iris.IrisStatusPreferenceController"
+        settings:keywords="@string/keywords_iris_settings" />
+
     <com.android.settingslib.safetycenter.SafetySourcePreference
         android:key="android_wear_unlock_personal"
         android:order="80"
