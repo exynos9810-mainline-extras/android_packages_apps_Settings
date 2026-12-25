@@ -18,7 +18,7 @@
     <string name="security_settings_iris_preference_title">Iris Unlock</string>
     <string name="keywords_iris_settings">iris, eye, scanner, biometric, unlock</string>
     <string name="security_settings_iris_not_set_up">Not set up</string>
-    <string name="security_settings_iris_added">Set up</string>
+    <string name="security_settings_iris_added">Iris added</string>
     <string name="security_settings_iris_unsupported">This device has no iris scanner.</string>
     <string name="security_settings_iris_description">Use your irises to unlock your phone.</string>
     <string name="security_settings_iris_category">Iris Unlock</string>
