@@ -41,6 +41,7 @@ import android.hardware.face.FaceManager;
 import android.hardware.face.FaceSensorPropertiesInternal;
 import android.hardware.fingerprint.FingerprintManager;
 import android.hardware.fingerprint.FingerprintSensorPropertiesInternal;
+import android.hardware.iris.IrisManager;
 import android.os.Bundle;
 import android.os.UserHandle;
 import android.os.UserManager;
@@ -63,6 +64,7 @@ import com.android.settings.password.ChooseLockGeneric;
 import com.android.settings.password.ChooseLockPattern;
 import com.android.settings.password.ChooseLockSettingsHelper;
 import com.android.settings.password.ConfirmDeviceCredentialActivity;
+import com.android.settingslib.RestrictedLockUtilsInternal;
 
 import com.google.android.setupcompat.util.WizardManagerHelper;
 import com.google.android.setupdesign.transition.TransitionHelper;
@@ -88,6 +90,8 @@ public class BiometricEnrollActivity extends InstrumentedActivity {
     private static final int REQUEST_HANDOFF_PARENT = 4;
     private static final int REQUEST_SINGLE_ENROLL_FINGERPRINT = 5;
     private static final int REQUEST_SINGLE_ENROLL_FACE = 6;
+    // prompt for iris enrollment, which only the setup wizard asks for
+    private static final int REQUEST_SINGLE_ENROLL_IRIS = 7;
 
     public static final int RESULT_SKIP = BiometricEnrollBase.RESULT_SKIP;
 
@@ -134,6 +138,7 @@ public class BiometricEnrollActivity extends InstrumentedActivity {
     private boolean mHasFeatureFingerprint = false;
     private boolean mIsFaceEnrollable = false;
     private boolean mIsFingerprintEnrollable = false;
+    private boolean mIsIrisEnrollable = false;
     private boolean mParentalOptionsRequired = false;
     private boolean mSkipReturnToParent = false;
     private boolean mLaunchFaceEnrollFirst = false;
@@ -238,6 +243,7 @@ public class BiometricEnrollActivity extends InstrumentedActivity {
 
         updateFingerprintEnrollable(isSetupWizard);
         updateFaceEnrollable(isSetupWizard);
+        updateIrisEnrollable(isSetupWizard);
 
         // TODO(b/195128094): remove this restriction
         // Consent can only be recorded when this activity is launched directly from the kids
@@ -343,6 +349,22 @@ public class BiometricEnrollActivity extends InstrumentedActivity {
         }
     }
 
+    private void updateIrisEnrollable(boolean isSetupWizard) {
+        // Outside of the setup wizard, the iris page of Settings starts the enrollment. There is
+        // no parental consent for irises, and one template covers both eyes.
+        mIsIrisEnrollable = false;
+        if (!isSetupWizard || this instanceof InternalActivity || mParentalOptionsRequired
+                || getIntent().getBooleanExtra(EXTRA_FINGERPRINT_ENROLLMENT_ONLY, false)) {
+            return;
+        }
+        final IrisManager irisManager = Utils.getIrisManagerOrNull(this);
+        mIsIrisEnrollable = irisManager != null && irisManager.isHardwareDetected()
+                && irisManager.getEnrolledIrises(mUserId).isEmpty()
+                && RestrictedLockUtilsInternal.checkIfKeyguardFeaturesDisabled(this,
+                        DevicePolicyManager.KEYGUARD_DISABLE_IRIS, mUserId) == null;
+        Log.d(TAG, "irisEnrollable: " + mIsIrisEnrollable);
+    }
+
     private void startEnrollWith(@Authenticators.Types int authenticators, boolean setupWizard) {
         // If the caller is not setup wizard, and the user has something enrolled, finish.
         // Allow parental consent flow to skip this check, since one modality could be consented
@@ -374,9 +396,11 @@ public class BiometricEnrollActivity extends InstrumentedActivity {
         if (!setupWizard && authenticators == BiometricManager.Authenticators.DEVICE_CREDENTIAL) {
             launchCredentialOnlyEnroll();
             finish();
-        } else if (canUseFace || canUseFingerprint) {
+        } else if (canUseFace || canUseFingerprint || mIsIrisEnrollable) {
             if (mGkPwHandle == null) {
                 setOrConfirmCredentialsNow();
+            } else if (mIsIrisEnrollable) {
+                launchIrisOnlyEnroll();
             } else if (canUseFingerprint && mIsFingerprintEnrollable
                     && !(canUseFace && mIsFaceEnrollable && mLaunchFaceEnrollFirst)) {
                 launchFingerprintOnlyEnroll();
@@ -542,12 +566,15 @@ public class BiometricEnrollActivity extends InstrumentedActivity {
                 mConfirmingCredentials = false;
                 final boolean isOk =
                         isSuccessfulConfirmOrChooseCredential(requestCode, resultCode);
-                if (isOk && (mIsFaceEnrollable || mIsFingerprintEnrollable)) {
+                if (isOk && (mIsFaceEnrollable || mIsFingerprintEnrollable
+                        || mIsIrisEnrollable)) {
                     // Apply forward animation during the transition from ChooseLock/ConfirmLock to
                     // SetupFingerprintEnrollIntroduction/FingerprintEnrollmentActivity
                     TransitionHelper.applyForwardTransition(this, TRANSITION_FADE_THROUGH);
                     updateGatekeeperPasswordHandle(data);
-                    if (mIsFingerprintEnrollable
+                    if (mIsIrisEnrollable) {
+                        launchIrisOnlyEnroll();
+                    } else if (mIsFingerprintEnrollable
                             && !(mIsFaceEnrollable && mLaunchFaceEnrollFirst)) {
                         launchFingerprintOnlyEnroll();
                     } else {
@@ -558,6 +585,26 @@ public class BiometricEnrollActivity extends InstrumentedActivity {
                     setResult(resultCode, newResultIntent());
                     notifySafetyIssueActionLaunchedIfNeeded(resultCode);
                     finish();
+                }
+                break;
+            case REQUEST_SINGLE_ENROLL_IRIS:
+                mIsSingleEnrolling = false;
+                updateIrisEnrollable(WizardManagerHelper.isAnySetupWizard(getIntent()));
+                if (resultCode == BiometricEnrollBase.RESULT_TIMEOUT) {
+                    // The password handle has expired: the next sensor could not use it either.
+                    mGkPwHandle = null;
+                    setOrConfirmCredentialsNow();
+                } else if (resultCode == Activity.RESULT_CANCELED
+                        || !(mIsFingerprintEnrollable || mIsFaceEnrollable)) {
+                    finishOrLaunchHandToParent(resultCode);
+                } else {
+                    TransitionHelper.applyForwardTransition(this, TRANSITION_FADE_THROUGH);
+                    if (mIsFingerprintEnrollable
+                            && !(mIsFaceEnrollable && mLaunchFaceEnrollFirst)) {
+                        launchFingerprintOnlyEnroll();
+                    } else {
+                        launchFaceOnlyEnroll();
+                    }
                 }
                 break;
             case REQUEST_SINGLE_ENROLL_FINGERPRINT:
@@ -583,6 +630,9 @@ public class BiometricEnrollActivity extends InstrumentedActivity {
                 } else if (resultCode == Activity.RESULT_CANCELED && mIsFaceEnrollable
                         && mLaunchFaceEnrollFirst) {
                     launchFaceOnlyEnroll();
+                } else if (resultCode == Activity.RESULT_CANCELED && mIsIrisEnrollable) {
+                    // Back to the iris screen that was skipped.
+                    launchIrisOnlyEnroll();
                 } else {
                     notifySafetyIssueActionLaunchedIfNeeded(resultCode);
                     finishOrLaunchHandToParent(resultCode);
@@ -608,6 +658,9 @@ public class BiometricEnrollActivity extends InstrumentedActivity {
                         && !mLaunchFaceEnrollFirst) {
                     mIsPreviousEnrollmentCanceled = true;
                     launchFingerprintOnlyEnroll();
+                } else if (resultCode == Activity.RESULT_CANCELED && mIsIrisEnrollable) {
+                    // Back to the iris screen that was skipped.
+                    launchIrisOnlyEnroll();
                 } else {
                     notifySafetyIssueActionLaunchedIfNeeded(resultCode);
                     finishOrLaunchHandToParent(resultCode);
@@ -771,6 +824,14 @@ public class BiometricEnrollActivity extends InstrumentedActivity {
         intent = new Intent(this, ChooseLockGeneric.class);
         intent.putExtra(ChooseLockGeneric.ChooseLockGenericFragment.HIDE_INSECURE_OPTIONS, true);
         launchSingleSensorEnrollActivity(intent, 0 /* requestCode */);
+    }
+
+    private void launchIrisOnlyEnroll() {
+        if (!mIsSingleEnrolling) {
+            mIsSingleEnrolling = true;
+            launchSingleSensorEnrollActivity(BiometricUtils.getIrisEnrollIntent(this, getIntent()),
+                    REQUEST_SINGLE_ENROLL_IRIS);
+        }
     }
 
     private void launchFingerprintOnlyEnroll() {

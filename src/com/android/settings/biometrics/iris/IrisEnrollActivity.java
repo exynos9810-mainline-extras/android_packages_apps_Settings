@@ -37,11 +37,13 @@ import com.android.settings.password.ChooseLockSettingsHelper;
 
 import com.google.android.setupcompat.template.FooterBarMixin;
 import com.google.android.setupcompat.template.FooterButton;
+import com.google.android.setupcompat.util.WizardManagerHelper;
 import com.google.android.setupdesign.template.IconMixin;
 
 /**
  * Adds the irises of a user. The infrared light of the scanner only stays on for a few seconds, so
- * the user first reads how to hold the phone and then starts the scan.
+ * the user first reads how to hold the phone and then starts the scan. The setup wizard shows this
+ * before the other biometrics, with a way to skip it.
  */
 public class IrisEnrollActivity extends BiometricEnrollBase {
 
@@ -123,11 +125,17 @@ public class IrisEnrollActivity extends BiometricEnrollBase {
         mPercent = findViewById(R.id.iris_percent);
         mGuidance = findViewById(R.id.iris_guidance);
 
+        // The iris page of Settings, which says this too, is not part of the setup wizard.
+        final boolean setupWizard = WizardManagerHelper.isAnySetupWizard(getIntent());
+        findViewById(R.id.iris_step_security).setVisibility(
+                setupWizard ? View.VISIBLE : View.GONE);
+
         mFooterBarMixin = getLayout().getMixin(FooterBarMixin.class);
         mFooterBarMixin.setSecondaryButton(new FooterButton.Builder(this)
-                .setText(R.string.cancel)
-                .setListener(v -> finishWith(RESULT_CANCELED))
-                .setButtonType(FooterButton.ButtonType.CANCEL)
+                .setText(setupWizard ? R.string.skip_label : R.string.cancel)
+                .setListener(v -> finishWith(setupWizard ? RESULT_SKIP : RESULT_CANCELED))
+                .setButtonType(setupWizard
+                        ? FooterButton.ButtonType.SKIP : FooterButton.ButtonType.CANCEL)
                 .setTheme(com.google.android.setupdesign.R.style.SudGlifButton_Secondary)
                 .build());
         mFooterBarMixin.setPrimaryButton(new FooterButton.Builder(this)
@@ -139,7 +147,7 @@ public class IrisEnrollActivity extends BiometricEnrollBase {
 
         mIrisManager = Utils.getIrisManagerOrNull(this);
         if (mIrisManager == null) {
-            finishWith(RESULT_CANCELED);
+            finishWith(setupWizard ? RESULT_SKIP : RESULT_CANCELED);
             return;
         }
         setHeaderText(R.string.security_settings_iris_enroll_title);
@@ -157,7 +165,15 @@ public class IrisEnrollActivity extends BiometricEnrollBase {
     }
 
     private void startEnrollment() {
-        final byte[] token = requestAuthToken();
+        final long challenge = mIrisManager.generateChallenge(mUserId);
+        if (challenge == 0) {
+            // The user can try again; confirming the screen lock would not help.
+            Log.e(TAG, "No challenge");
+            Toast.makeText(this, R.string.security_settings_iris_error_unavailable,
+                    Toast.LENGTH_LONG).show();
+            return;
+        }
+        final byte[] token = requestAuthToken(challenge);
         if (token == null) {
             // The confirmation of the screen lock is only good for a while.
             Toast.makeText(this, R.string.security_settings_iris_confirm_again,
@@ -226,16 +242,15 @@ public class IrisEnrollActivity extends BiometricEnrollBase {
     }
 
     /**
-     * The hardware auth token for a new challenge of the iris HAL, from the screen lock that
-     * the iris page has confirmed.
+     * The hardware auth token for a challenge of the iris HAL, from the screen lock that the iris
+     * page or the setup wizard has confirmed.
      */
     @Nullable
-    private byte[] requestAuthToken() {
+    private byte[] requestAuthToken(long challenge) {
         final long handle = getIntent().getLongExtra(
                 ChooseLockSettingsHelper.EXTRA_KEY_GK_PW_HANDLE, 0L);
-        final long challenge = mIrisManager.generateChallenge(mUserId);
-        if (handle == 0 || challenge == 0) {
-            Log.e(TAG, "No password handle or challenge");
+        if (handle == 0) {
+            Log.e(TAG, "No password handle");
             return null;
         }
         try {

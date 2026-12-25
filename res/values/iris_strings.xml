@@ -42,6 +42,7 @@
     <string name="security_settings_iris_enroll_step_eyes">Put one eye in each circle, open them wide and look at the top edge of the phone.</string>
     <string name="security_settings_iris_enroll_step_glasses">Take off glasses and contact lenses if you can, and stay out of bright sunlight.</string>
     <string name="security_settings_iris_enroll_step_light">The scanner uses infrared light. It turns off after 10 seconds, and you can try again.</string>
+    <string name="security_settings_iris_enroll_step_security">Iris Unlock is less secure than a strong PIN, pattern or password. Someone else can unlock your phone by holding it up to your open eyes. You can turn it off later in Settings.</string>
     <string name="security_settings_iris_enroll_scanning_title">Look at the top edge</string>
     <string name="security_settings_iris_enroll_starting">Starting the iris scanner…</string>
     <string name="security_settings_iris_enroll_fit_eyes">Put one eye in each circle.</string>

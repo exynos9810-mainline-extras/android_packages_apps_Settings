@@ -53,6 +53,13 @@
                 style="@style/IrisEnrollStep"
                 android:drawableStart="@drawable/ic_info_outline_24dp"
                 android:text="@string/security_settings_iris_enroll_step_light" />
+
+            <TextView
+                android:id="@+id/iris_step_security"
+                style="@style/IrisEnrollStep"
+                android:drawableStart="@drawable/ic_lock_24dp"
+                android:text="@string/security_settings_iris_enroll_step_security"
+                android:visibility="gone" />
         </LinearLayout>
 
         <LinearLayout
